@@ -16,9 +16,9 @@ The current workspace is in its initial planning and specification phase. It ser
 ## Usage
 Currently, the directory is used to store and manage the project's specifications. As the project progresses, it will house the implementation code, configuration files, and documentation necessary to fulfill the ETL requirements.
 
-### Future Roadmap (Inferred)
-- [ ] Define the technical architecture (source, staging, destination).
-- [ ] Implement data extraction and transformation logic.
-- [ ] Set up the analytical database schema.
-- [ ] Implement logging, monitoring, and error handling.
-- [ ] Verify idempotency and data integrity through testing.
+### Future Roadmap
+- [x] Define the technical architecture (source, staging, destination) and set up local environment (Docker Compose).
+- [x] Implement data extraction, transformation (Bronze to Silver), and load (Silver to Gold) logic.
+- [x] Set up the analytical database schema (DDL).
+- [x] Implement logging, monitoring, and error handling.
+- [x] Verify idempotency and data integrity through testing.

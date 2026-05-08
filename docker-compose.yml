@@ -1,0 +1,133 @@
+services:
+  # Data Lake (Storage Layer) - Simulating AWS S3
+  storage:
+    image: minio/minio
+    container_name: olist_storage
+    ports:
+      - "9000:9000" # API
+      - "9001:9001" # Console
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password123
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # Setup buckets (Bronze, Silver, Gold)
+  mc:
+    image: minio/mc
+    depends_on:
+      storage:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      /usr/bin/mc alias set local http://storage:9000 admin password123;
+      /usr/bin/mc mb local/bronze;
+      /usr/bin/mc mb local/silver;
+      /usr/bin/mc mb local/gold;
+      exit 0;
+      "
+
+  # Analytical Database (Serving Layer) - Simulating AWS RDS PostgreSQL
+  analytical-db:
+    image: postgres:15-alpine
+    container_name: olist_analytical_db
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: olist_dw
+      POSTGRES_USER: olist_user
+      POSTGRES_PASSWORD: olist_password
+    volumes:
+      - postgres_dw_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U olist_user -d olist_dw"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Orchestrator (Control Layer) - Apache Airflow
+  airflow-db:
+    image: postgres:15-alpine
+    container_name: olist_airflow_db
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow_password
+    volumes:
+      - airflow_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  airflow-init:
+    image: apache/airflow:2.7.1-python3.11
+    container_name: olist_airflow_init
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow_password@airflow-db/airflow
+    command: bash -c "airflow db init && airflow users create --username admin --firstname admin --lastname admin --role Admin --email admin@example.com --password admin"
+
+  airflow-webserver:
+    image: apache/airflow:2.7.1-python3.11
+    container_name: olist_airflow_webserver
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow_password@airflow-db/airflow
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - _PIP_ADDITIONAL_DEPENDENCIES=boto3 pandas psycopg2-binary sqlalchemy pyarrow
+      - MINIO_ENDPOINT=http://storage:9000
+      - POSTGRES_HOST=analytical-db
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./logs:/opt/airflow/logs
+      - ./plugins:/opt/airflow/plugins
+    command: webserver
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  airflow-scheduler:
+    image: apache/airflow:2.7.1-python3.11
+    container_name: olist_airflow_scheduler
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    environment:
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow_password@airflow-db/airflow
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - _PIP_ADDITIONAL_DEPENDENCIES=boto3 pandas psycopg2-binary sqlalchemy pyarrow
+      - MINIO_ENDPOINT=http://storage:9000
+      - POSTGRES_HOST=analytical-db
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./logs:/opt/airflow/logs
+      - ./plugins:/opt/airflow/plugins
+    command: scheduler
+
+volumes:
+  minio_data:
+  postgres_dw_data:
+  airflow_db_data:
